@@ -78,6 +78,34 @@ sunshine --version
 > If Sunshine's own docs or a pop-up tell you to open `https://localhost:47990` and create a login,
 > you can ignore that for `vm`. That page belongs to Sunshine's default instance, which `vm` doesn't use.
 
+#### Flatpak alternative
+
+Install Sunshine from Flathub:
+
+```bash
+flatpak install flathub dev.lizardbyte.app.Sunshine
+```
+
+`vm` discovers the native `sunshine` executable on `PATH` first, then checks for the Flatpak
+installation. To use Flatpak when both are installed, set this in
+`~/.config/virtual-monitor/devices.toml`:
+
+```toml
+[settings]
+sunshine = "flatpak"
+```
+
+For an existing device, run `vm disable NAME`, `vm sync`, then `vm enable NAME` to switch
+the running service. Keep the existing device entries. The backend uses the same per-device
+configuration directory, ports, Web UI credentials, server certificate and paired clients.
+
+In the GNOME Remote Desktop dialog, choose the device's virtual display and click **Share**.
+The Flatpak instances share the package's Portal identity. Each instance stores its own
+restore token alongside its config. After a virtual screen is recreated, GNOME can ask you
+to select it again. The per-device service opens the sandbox with access to its configuration
+directory, the Wayland socket, PipeWire and the host network. Use `vm enable NAME` to launch the
+device service. A plain `flatpak run dev.lizardbyte.app.Sunshine` starts the package's default instance.
+
 ### 1.3 Install Tailscale
 
 Tailscale gives your PC and your devices private addresses that work from anywhere: home,

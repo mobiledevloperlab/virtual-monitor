@@ -42,13 +42,14 @@ def python_executable() -> str:
 
 # --- Things vm must never control or modify -----------------------------------
 # Your normal ("Mac") Sunshine: unit, base port and config home.
-MAIN_SUNSHINE_UNIT = "app-dev.lizardbyte.app.Sunshine.service"
+SUNSHINE_APP_ID = "dev.lizardbyte.app.Sunshine"
+MAIN_SUNSHINE_UNIT = f"app-{SUNSHINE_APP_ID}.service"
 MAIN_SUNSHINE_PORT = 47989
 
 
 def protected_config_homes() -> set[Path]:
     """XDG config homes whose `sunshine/` folder belongs to the normal Sunshine."""
-    homes = {HOME / ".config"}
+    homes = {HOME / ".config", HOME / ".var" / "app" / SUNSHINE_APP_ID / "config"}
     if os.environ.get("XDG_CONFIG_HOME"):
         homes.add(Path(os.environ["XDG_CONFIG_HOME"]).expanduser())
     return {h.resolve() for h in homes}

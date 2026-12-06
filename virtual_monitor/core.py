@@ -123,8 +123,8 @@ def sync(config: cfg.Config | None = None) -> cfg.Config:
     before their unit files are removed, so nothing is ever orphaned.
     """
     config = config or cfg.load()
-    sunshine_bin = sunshine.find_sunshine(config)
-    wanted = systemd.desired_units(config, sunshine_bin)
+    installation = sunshine.find_sunshine(config) if config.devices else None
+    wanted = systemd.desired_units(config, installation)
     for name in systemd.snapshot_units():
         if name.startswith(systemd.SUNSHINE_PREFIX) and name not in wanted:
             device_id = name[len(systemd.SUNSHINE_PREFIX):-len(".service")].replace("_", "-")
@@ -132,7 +132,7 @@ def sync(config: cfg.Config | None = None) -> cfg.Config:
             systemd.systemctl("disable", units=(name,), check=False, timeout=20)
     for device in config.devices.values():
         sunshine.write_instance_files(device)
-        sunshine.ensure_credentials(device, sunshine_bin)
+        sunshine.ensure_credentials(device, installation)
     changed, removed = systemd.write_units(wanted)
     if changed or removed:
         systemd.daemon_reload()
@@ -321,10 +321,10 @@ def preflight(device: cfg.Device, config: cfg.Config) -> list[str]:
         reasons.append(f"{device.name} reuses the old iPad/Android Sunshine config, and that old "
                        f"instance ({paths.OLD_ANDROID_UNIT}) is still running. Two copies of one "
                        "instance must never run. Stop the old one first (see `vm doctor`).")
-    sunshine_bin = sunshine.find_sunshine(config)
-    if not os.access(sunshine_bin, os.X_OK):
-        reasons.append(f"Sunshine isn't installed at {sunshine_bin}. Fedora: "
-                       "sudo dnf copr enable lizardbyte/stable && sudo dnf install Sunshine")
+    try:
+        sunshine.find_sunshine(config)
+    except sunshine.SunshineError as exc:
+        reasons.append(str(exc))
     env = _session_environment()
     if env and not env.get("WAYLAND_DISPLAY"):
         reasons.append("The systemd user session has no WAYLAND_DISPLAY - is a GNOME Wayland session "
@@ -607,6 +607,13 @@ def prestart(device_id: str) -> int:
     Only touches this device's own instance directory.
     """
     device = cfg.load().get(device_id)
+    if cfg.read_external_port(device.sunshine_dir) != device.port:
+        print(f"vm: missing or mismatched Sunshine port for {device.name}; run vm sync", flush=True)
+        return 1
+    busy = _ports_in_use(device)
+    if busy:
+        print(f"vm: Sunshine ports already in use: {busy}", flush=True)
+        return 1
     deadline = time.monotonic() + 20
     screen = runtime.live_screen(device_id)
     while screen is None and time.monotonic() < deadline:
@@ -709,9 +716,13 @@ def doctor() -> list[Check]:
     except cfg.ConfigError as exc:
         add(Check("blocker", "Config", str(exc), [str(paths.DEVICES_FILE)], ["vm undo   # previous version"]))
         config = cfg.Config()
-    sunshine_bin = sunshine.find_sunshine(config)
-    add(Check("ok" if os.access(sunshine_bin, os.X_OK) else "blocker", f"Sunshine binary: {sunshine_bin}",
-              fix=["see README step 2 (Install Sunshine)"]))
+    try:
+        installation = sunshine.find_sunshine(config)
+        backend = "Flatpak" if installation.flatpak else "native"
+        add(Check("ok", f"Sunshine ({backend}): {installation.executable}"))
+    except sunshine.SunshineError as exc:
+        installation = None
+        add(Check("blocker", "Sunshine", str(exc), fix=["see README step 1.2"]))
 
     main = systemd.states([paths.MAIN_SUNSHINE_UNIT])[paths.MAIN_SUNSHINE_UNIT]
     add(Check("info", f"Normal (Mac) Sunshine: {main.active} - read-only, vm never controls it"))
@@ -719,7 +730,7 @@ def doctor() -> list[Check]:
     for finding in legacy.detect():
         add(Check(finding.level, finding.title, finding.detail, finding.files, finding.fix))
 
-    expected = systemd.desired_units(config, sunshine_bin)
+    expected = systemd.desired_units(config, installation)
     actual = systemd.snapshot_units()
     if any(actual.get(name) != text for name, text in expected.items()):
         add(Check("warning", "systemd units are out of date", fix=["vm sync"]))

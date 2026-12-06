@@ -4,8 +4,8 @@ Per device:
   vm-display@<id>.service                         the virtual screen (template)
   app-dev.lizardbyte.app.Sunshine.vm_<id>.service  its dedicated Sunshine
 
-The Sunshine unit name gives every instance its own Portal app id, so GNOME
-keeps their screen-share grants apart. Stopping the screen also stops its
+Native instances use distinct Portal unit identities. Flatpak instances share
+the package's Portal app identity and keep separate restore tokens. Stopping the screen also stops its
 Sunshine (BindsTo=). vm refuses to run systemctl on any other unit.
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import paths
 from .config import Config, Device
+from .sunshine import Installation
 
 MARKER = ("# Managed by vm (virtual-monitor). Regenerated automatically - "
           "edit ~/.config/virtual-monitor/devices.toml instead.")
@@ -65,7 +66,8 @@ RestartPreventExitStatus=2 3
 """
 
 
-def render_sunshine_unit(device: Device, python: str, package_root: Path, sunshine_bin: str) -> str:
+def render_sunshine_unit(device: Device, python: str, package_root: Path, installation: Installation) -> str:
+    command = " ".join(_quote(arg.replace("%", "%%")) for arg in installation.command(device))
     return f"""{MARKER}
 [Unit]
 Description=Sunshine for {device.name} (vm)
@@ -76,11 +78,9 @@ StartLimitBurst=3
 
 [Service]
 Type=simple
-Environment={_quote(f"XDG_CONFIG_HOME={device.xdg_config_home}")}
-Environment=SUNSHINE_MIGRATE_CONFIG=0
 Environment={_quote(f"PYTHONPATH={package_root}")}
 ExecStartPre={_quote(python)} -m virtual_monitor _prestart {device.id}
-ExecStart={_quote(sunshine_bin)}
+ExecStart=:{command}
 TimeoutStartSec=45
 TimeoutStopSec=15
 Restart=on-failure
@@ -92,12 +92,14 @@ WantedBy=graphical-session.target
 """
 
 
-def desired_units(config: Config, sunshine_bin: str) -> dict[str, str]:
+def desired_units(config: Config, installation: Installation | None) -> dict[str, str]:
     python = paths.python_executable()
     units = {DISPLAY_TEMPLATE: render_display_template(python, paths.PACKAGE_ROOT)}
+    if installation is None:
+        return units
     for device in config.devices.values():
         units[sunshine_unit(device.id)] = render_sunshine_unit(
-            device, python, paths.PACKAGE_ROOT, sunshine_bin)
+            device, python, paths.PACKAGE_ROOT, installation)
     return units
 
 

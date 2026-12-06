@@ -196,13 +196,16 @@ def ports_clash(a: int, b: int) -> bool:
 def validate(config: Config) -> None:
     protected = paths.protected_config_homes()
     seen: list[Device] = []
+    protected_dirs = {(p / "sunshine").resolve() for p in protected}
     for device in config.devices.values():
-        if device.sunshine_home:
-            home = device.xdg_config_home.resolve()
-            if home in protected or device.sunshine_dir.resolve() in {p / "sunshine" for p in protected}:
-                raise ConfigError(
-                    f"{device.id}.sunshine_home points at your normal Sunshine's config. "
-                    "vm only manages its own dedicated instances.")
+        home = device.xdg_config_home.resolve()
+        directory = device.sunshine_dir.resolve()
+        if home in protected or directory in protected_dirs:
+            raise ConfigError(
+                f"{device.id} points at your normal Sunshine's config. "
+                "vm only manages its own dedicated instances.")
+        if not device.managed and read_external_port(directory) is None:
+            raise ConfigError(f"{device.id}.sunshine_home needs a sunshine.conf with an explicit port")
         if ports_clash(device.port, paths.MAIN_SUNSHINE_PORT):
             raise ConfigError(
                 f"{device.id}.port {device.port} overlaps your normal Sunshine (47989). Pick another port.")
@@ -211,7 +214,7 @@ def validate(config: Config) -> None:
                 raise ConfigError(
                     f"{device.id} and {other.id} use overlapping ports ({device.port} / {other.port}). "
                     f"Keep base ports at least {PORT_SPAN_BELOW + PORT_SPAN_ABOVE + 1} apart.")
-            if device.sunshine_home and device.xdg_config_home == other.xdg_config_home:
+            if directory == other.sunshine_dir.resolve():
                 raise ConfigError(f"{device.id} and {other.id} share a Sunshine config folder")
         seen.append(device)
 
@@ -298,7 +301,7 @@ HEADER = """\
 #   sunshine_home reuse an existing Sunshine config home (keeps its pairing)
 #
 # [settings]
-#   sunshine      path to the sunshine binary (default: auto-detect)
+#   sunshine      "flatpak" or a native executable (default: auto-detect)
 #   max_screens   refuse to enable more virtual screens than this (default 3)
 #
 # [presets.NAME]  your own presets (`vm presets add NAME WxH`): name, width, height, scale

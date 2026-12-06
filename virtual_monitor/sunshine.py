@@ -26,13 +26,46 @@ class SunshineError(Exception):
 
 # --------------------------------------------------------------------------- binary
 
-def find_sunshine(config: Config) -> str:
-    if config.sunshine_bin:
-        return config.sunshine_bin
-    for candidate in ("/usr/bin/sunshine", "/usr/local/bin/sunshine", shutil.which("sunshine") or ""):
-        if candidate and os.access(candidate, os.X_OK):
-            return os.path.realpath(candidate) if candidate.startswith("/usr/local") else candidate
-    return "/usr/bin/sunshine"
+@dataclass(frozen=True)
+class Installation:
+    executable: str
+    flatpak: bool = False
+
+    def command(self, device: Device) -> list[str]:
+        home = device.xdg_config_home.resolve()
+        environment = [f"XDG_CONFIG_HOME={home}", "SUNSHINE_MIGRATE_CONFIG=0"]
+        if not self.flatpak:
+            return ["env", "-u", "CONFIGURATION_DIRECTORY", *environment, self.executable]
+        # Flatpak replaces XDG_CONFIG_HOME even when passed via --env. Run env
+        # inside the sandbox so Sunshine sees the same directory as the host.
+        return [
+            self.executable, "run", "--die-with-parent", "--command=env",
+            "--nofilesystem=host:reset", f"--filesystem={home}",
+            "--filesystem=xdg-run/pipewire-0",
+            "--share=network", "--socket=wayland",
+            paths.SUNSHINE_APP_ID, "-u", "CONFIGURATION_DIRECTORY", *environment,
+            "sunshine",
+        ]
+
+
+def find_sunshine(config: Config) -> Installation:
+    requested = config.sunshine_bin
+    if requested != "flatpak":
+        executable = shutil.which(os.path.expanduser(requested) if requested else "sunshine")
+        if executable:
+            return Installation(os.path.abspath(executable))
+        if requested:
+            raise SunshineError(f"Sunshine executable is unavailable: {requested}")
+    flatpak = shutil.which("flatpak")
+    if flatpak:
+        try:
+            result = subprocess.run([flatpak, "info", paths.SUNSHINE_APP_ID],
+                                    capture_output=True, timeout=10, check=False)
+            if result.returncode == 0:
+                return Installation(os.path.abspath(flatpak), flatpak=True)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise SunshineError(f"Could not query Flatpak Sunshine: {exc}") from exc
+    raise SunshineError(f"Install Sunshine on PATH or Flatpak {paths.SUNSHINE_APP_ID}")
 
 
 # --------------------------------------------------------------------------- config files
@@ -132,22 +165,20 @@ def credentials(device_id: str) -> tuple[str, str] | None:
     return None
 
 
-def ensure_credentials(device: Device, sunshine_bin: str) -> tuple[str, str] | None:
+def ensure_credentials(device: Device, installation: Installation) -> tuple[str, str] | None:
     """Give a new vm-managed instance a Web UI login so pairing can be automatic."""
     existing = credentials(device.id)
     if existing or not device.managed:
         return existing
-    if not os.access(sunshine_bin, os.X_OK):
-        return None
     username, password = "vm", secrets.token_urlsafe(18)
-    env = {**os.environ, "XDG_CONFIG_HOME": str(device.xdg_config_home), "SUNSHINE_MIGRATE_CONFIG": "0"}
     try:
-        result = subprocess.run([sunshine_bin, "--creds", username, password], env=env,
+        result = subprocess.run([*installation.command(device), "--creds", username, password],
                                 capture_output=True, text=True, timeout=60, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SunshineError(f"Could not initialize Sunshine credentials for {device.name}") from exc
     if result.returncode != 0:
-        return None
+        raise SunshineError(
+            f"Could not initialize Sunshine credentials for {device.name} (exit {result.returncode})")
     save_credentials(device.id, username, password)
     return username, password
 

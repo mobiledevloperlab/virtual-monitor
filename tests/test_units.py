@@ -2,14 +2,14 @@ import helpers  # noqa: F401
 import unittest
 
 from virtual_monitor import config as cfg
-from virtual_monitor import paths, systemd
+from virtual_monitor import paths, sunshine, systemd
 
 
 class UnitTests(helpers.VmTestCase):
     def test_generated_units(self):
         config = cfg.load()
         config.devices["my-ipad"] = cfg.new_device(config, "my-ipad", 2388, 1668)
-        units = systemd.desired_units(config, "/usr/bin/sunshine")
+        units = systemd.desired_units(config, sunshine.Installation("/opt/bin/sunshine"))
         name = "app-dev.lizardbyte.app.Sunshine.vm_my_ipad.service"
         self.assertIn(name, units)
         text = units[name]
